@@ -1,0 +1,816 @@
+{
+  "info": {
+    "_postman_id": "4351c094-9e3e-51f7-9f4b-07fd877872a9",
+    "name": "ParaBank Transfer API",
+    "description": "Part A checks a full transfer from login to final balances. Part B sends invalid transfers.\n\nRun the whole collection with the ParaBank environment selected. IDs and balances are read from the API at run time.\n\nPart B assertions describe correct behaviour, so its failures are API defects.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Part A: Transfer flow",
+      "item": [
+        {
+          "name": "1. Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const customer = pm.response.json();",
+                  "pm.test(\"Required fields have the correct types\", () => {",
+                  "    pm.expect(customer.id).to.be.a(\"number\");",
+                  "    pm.expect(customer.firstName).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(customer.lastName).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(customer.address).to.be.an(\"object\");",
+                  "});",
+                  "// Chain: every later request uses this customer.",
+                  "pm.environment.set(\"customerId\", customer.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/login/{{username}}/{{password}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "login",
+                "{{username}}",
+                "{{password}}"
+              ]
+            },
+            "description": "Logs in and saves customerId."
+          },
+          "response": []
+        },
+        {
+          "name": "2. List accounts",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const accounts = pm.response.json();",
+                  "pm.test(\"Returns a list with at least two accounts\", () => {",
+                  "    pm.expect(accounts).to.be.an(\"array\");",
+                  "    pm.expect(accounts.length).to.be.at.least(2);",
+                  "});",
+                  "pm.test(\"Every account has the required fields and types\", () => {",
+                  "    accounts.forEach(a => {",
+                  "        pm.expect(a.id).to.be.a(\"number\");",
+                  "        pm.expect(a.customerId).to.be.a(\"number\");",
+                  "        pm.expect(a.type).to.be.a(\"string\");",
+                  "        pm.expect(a.balance).to.be.a(\"number\");",
+                  "    });",
+                  "});",
+                  "pm.test(\"Every account belongs to the logged-in customer\", () => {",
+                  "    accounts.forEach(a => pm.expect(String(a.customerId)).to.eql(String(pm.environment.get(\"customerId\"))));",
+                  "});",
+                  "// Chain: send from the non-loan account with the most money, to any other non-loan account.",
+                  "const usable = accounts.filter(a => a.type !== \"LOAN\").sort((a, b) => b.balance - a.balance);",
+                  "pm.test(\"Found a funded source account and a different destination\", () => {",
+                  "    pm.expect(usable.length).to.be.at.least(2);",
+                  "    pm.expect(usable[0].balance).to.be.at.least(20);",
+                  "});",
+                  "pm.environment.set(\"fromAccountId\", usable[0].id);",
+                  "pm.environment.set(\"toAccountId\", usable[1].id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/customers/{{customerId}}/accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "customers",
+                "{{customerId}}",
+                "accounts"
+              ]
+            },
+            "description": "Picks the source and destination accounts and saves their IDs."
+          },
+          "response": []
+        },
+        {
+          "name": "3. Get source account (before)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const account = pm.response.json();",
+                  "pm.test(\"Required fields have the correct types\", () => {",
+                  "    pm.expect(account.id).to.be.a(\"number\");",
+                  "    pm.expect(account.customerId).to.be.a(\"number\");",
+                  "    pm.expect(account.type).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(account.balance).to.be.a(\"number\");",
+                  "});",
+                  "pm.test(\"Returns the account that was requested\", () => {",
+                  "    pm.expect(String(account.id)).to.eql(String(pm.environment.get(\"fromAccountId\")));",
+                  "});",
+                  "// Chain: remember the balance before the transfer.",
+                  "pm.collectionVariables.set(\"fromBalanceBefore\", account.balance);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/{{fromAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "{{fromAccountId}}"
+              ]
+            },
+            "description": "Saves the source balance before the transfer."
+          },
+          "response": []
+        },
+        {
+          "name": "4. Get destination account (before)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const account = pm.response.json();",
+                  "pm.test(\"Required fields have the correct types\", () => {",
+                  "    pm.expect(account.id).to.be.a(\"number\");",
+                  "    pm.expect(account.customerId).to.be.a(\"number\");",
+                  "    pm.expect(account.type).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(account.balance).to.be.a(\"number\");",
+                  "});",
+                  "pm.test(\"Returns the account that was requested\", () => {",
+                  "    pm.expect(String(account.id)).to.eql(String(pm.environment.get(\"toAccountId\")));",
+                  "});",
+                  "// Chain: remember the balance before the transfer.",
+                  "pm.collectionVariables.set(\"toBalanceBefore\", account.balance);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/{{toAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "{{toAccountId}}"
+              ]
+            },
+            "description": "Saves the destination balance before the transfer."
+          },
+          "response": []
+        },
+        {
+          "name": "5. Transfer funds",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A random amount with cents makes this transfer easy to recognise in the transaction list.",
+                  "const digit = () => Math.floor(Math.random() * 9) + 1;",
+                  "const cents = digit() * 100 + digit() * 10 + digit();",
+                  "pm.collectionVariables.set(\"transferAmount\", (cents / 100).toFixed(2));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const message = pm.response.text();",
+                  "pm.test(\"Message confirms the amount and both accounts\", () => {",
+                  "    pm.expect(message).to.include(\"Successfully transferred\");",
+                  "    pm.expect(message).to.include(\"$\" + pm.collectionVariables.get(\"transferAmount\"));",
+                  "    pm.expect(message).to.include(\"#\" + pm.environment.get(\"fromAccountId\"));",
+                  "    pm.expect(message).to.include(\"#\" + pm.environment.get(\"toAccountId\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{toAccountId}}&amount={{transferAmount}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{toAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "{{transferAmount}}"
+                }
+              ]
+            },
+            "description": "Sends a random amount between $1.11 and $9.99."
+          },
+          "response": []
+        },
+        {
+          "name": "6. List transactions",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const transactions = pm.response.json();",
+                  "pm.test(\"Returns a list that is not empty\", () => {",
+                  "    pm.expect(transactions).to.be.an(\"array\").that.is.not.empty;",
+                  "});",
+                  "pm.test(\"Every transaction has the required fields and types\", () => {",
+                  "    transactions.forEach(t => {",
+                  "        pm.expect(t.id).to.be.a(\"number\");",
+                  "        pm.expect(t.accountId).to.be.a(\"number\");",
+                  "        pm.expect(t.type).to.be.oneOf([\"Debit\", \"Credit\"]);",
+                  "        pm.expect(t.date).to.be.a(\"number\");",
+                  "        pm.expect(t.amount).to.be.a(\"number\");",
+                  "        pm.expect(t.description).to.be.a(\"string\");",
+                  "    });",
+                  "});",
+                  "pm.test(\"The transfer is recorded as a debit for the correct amount\", () => {",
+                  "    const amount = Number(pm.collectionVariables.get(\"transferAmount\"));",
+                  "    pm.expect(transactions.some(t => t.type === \"Debit\" && t.amount === amount)).to.be.true;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/{{fromAccountId}}/transactions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "{{fromAccountId}}",
+                "transactions"
+              ]
+            },
+            "description": "Checks that the transfer was recorded."
+          },
+          "response": []
+        },
+        {
+          "name": "7. Final balance check: source",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const account = pm.response.json();",
+                  "pm.test(\"Required fields have the correct types\", () => {",
+                  "    pm.expect(account.id).to.be.a(\"number\");",
+                  "    pm.expect(account.customerId).to.be.a(\"number\");",
+                  "    pm.expect(account.type).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(account.balance).to.be.a(\"number\");",
+                  "});",
+                  "const amount = Number(pm.collectionVariables.get(\"transferAmount\"));",
+                  "const before = Number(pm.collectionVariables.get(\"fromBalanceBefore\"));",
+                  "const cents = n => Math.round(n * 100); // compare in cents to avoid decimal rounding errors",
+                  "pm.test(\"Balance dropped by exactly the transfer amount\", () => {",
+                  "    pm.expect(String(account.id)).to.eql(String(pm.environment.get(\"fromAccountId\")));",
+                  "    pm.expect(cents(account.balance)).to.eql(cents(before) - cents(amount));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/{{fromAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "{{fromAccountId}}"
+              ]
+            },
+            "description": "The source must drop by exactly the transfer amount."
+          },
+          "response": []
+        },
+        {
+          "name": "8. Final balance check: destination",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "const account = pm.response.json();",
+                  "pm.test(\"Required fields have the correct types\", () => {",
+                  "    pm.expect(account.id).to.be.a(\"number\");",
+                  "    pm.expect(account.customerId).to.be.a(\"number\");",
+                  "    pm.expect(account.type).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(account.balance).to.be.a(\"number\");",
+                  "});",
+                  "const amount = Number(pm.collectionVariables.get(\"transferAmount\"));",
+                  "const before = Number(pm.collectionVariables.get(\"toBalanceBefore\"));",
+                  "const cents = n => Math.round(n * 100); // compare in cents to avoid decimal rounding errors",
+                  "pm.test(\"Balance rose by exactly the transfer amount\", () => {",
+                  "    pm.expect(String(account.id)).to.eql(String(pm.environment.get(\"toAccountId\")));",
+                  "    pm.expect(cents(account.balance)).to.eql(cents(before) + cents(amount));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/accounts/{{toAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "accounts",
+                "{{toAccountId}}"
+              ]
+            },
+            "description": "The destination must rise by exactly the transfer amount."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Part B: Negative tests",
+      "item": [
+        {
+          "name": "N1. Amount is 0",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{toAccountId}}&amount=0",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{toAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Expected: rejected, nothing moves."
+          },
+          "response": []
+        },
+        {
+          "name": "N2. Amount is negative",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{toAccountId}}&amount=-10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{toAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "-10"
+                }
+              ]
+            },
+            "description": "Expected: rejected, nothing moves."
+          },
+          "response": []
+        },
+        {
+          "name": "N3. Amount is not a number",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{toAccountId}}&amount=abc",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{toAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "abc"
+                }
+              ]
+            },
+            "description": "Expected: rejected, nothing moves."
+          },
+          "response": []
+        },
+        {
+          "name": "N4. Destination account does not exist",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Error says the account could not be found\", () => {",
+                  "    pm.expect(pm.response.text()).to.include(\"Could not find account\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{unknownAccountId}}&amount=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{unknownAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Expected: rejected with a clear message, nothing moves."
+          },
+          "response": []
+        },
+        {
+          "name": "N5. Amount is larger than the balance",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{toAccountId}}&amount={{overdraftAmount}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{toAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "{{overdraftAmount}}"
+                }
+              ]
+            },
+            "description": "Sends the source balance plus $1,000. Expected: rejected, nothing moves."
+          },
+          "response": []
+        },
+        {
+          "name": "N6. Amount parameter is missing",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&toAccountId={{toAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "toAccountId",
+                  "value": "{{toAccountId}}"
+                }
+              ]
+            },
+            "description": "Expected: rejected, nothing moves."
+          },
+          "response": []
+        },
+        {
+          "name": "N7. toAccountId parameter is missing",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/transfer?fromAccountId={{fromAccountId}}&amount=10",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "transfer"
+              ],
+              "query": [
+                {
+                  "key": "fromAccountId",
+                  "value": "{{fromAccountId}}"
+                },
+                {
+                  "key": "amount",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Expected: rejected, nothing moves."
+          },
+          "response": []
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Runs before every negative test: save both balances and build the test values.",
+              "const get = (id, next) => pm.sendRequest({",
+              "    url: pm.environment.get(\"baseUrl\") + \"/accounts/\" + id,",
+              "    method: \"GET\",",
+              "    header: { Accept: \"application/json\" }",
+              "}, (err, res) => next(err || res.code !== 200 ? NaN : res.json().balance));",
+              "const from = pm.environment.get(\"fromAccountId\");",
+              "const to = pm.environment.get(\"toAccountId\");",
+              "get(from, fromBalance => get(to, toBalance => {",
+              "    pm.collectionVariables.set(\"fromBalanceBefore\", fromBalance);",
+              "    pm.collectionVariables.set(\"toBalanceBefore\", toBalance);",
+              "    pm.collectionVariables.set(\"overdraftAmount\", (Math.max(fromBalance, 0) + 1000).toFixed(2));",
+              "    pm.collectionVariables.set(\"unknownAccountId\", Math.max(Number(from), Number(to)) + 900000000);",
+              "}));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Runs after every negative test. The assertions describe CORRECT behaviour,",
+              "// so a failure here is a defect in the API, not a broken test.",
+              "const get = (id, next) => pm.sendRequest({",
+              "    url: pm.environment.get(\"baseUrl\") + \"/accounts/\" + id,",
+              "    method: \"GET\",",
+              "    header: { Accept: \"application/json\" }",
+              "}, (err, res) => next(err || res.code !== 200 ? NaN : res.json().balance));",
+              "const from = pm.environment.get(\"fromAccountId\");",
+              "const to = pm.environment.get(\"toAccountId\");",
+              "const cents = n => Math.round(n * 100);",
+              "const fromBefore = Number(pm.collectionVariables.get(\"fromBalanceBefore\"));",
+              "const toBefore = Number(pm.collectionVariables.get(\"toBalanceBefore\"));",
+              "",
+              "pm.test(\"Request is rejected with a 4xx status\", () => {",
+              "    pm.expect(pm.response.code).to.be.within(400, 499);",
+              "});",
+              "",
+              "get(from, fromAfter => get(to, toAfter => {",
+              "    console.log(pm.info.requestName, \"| HTTP\", pm.response.code, \"|\", pm.response.text().trim().slice(0, 90),",
+              "        \"| source\", fromBefore, \"->\", fromAfter, \"| destination\", toBefore, \"->\", toAfter);",
+              "",
+              "    pm.test(\"No money moved\", () => {",
+              "        [fromBefore, toBefore, fromAfter, toAfter].forEach(b =>",
+              "            pm.expect(Number.isFinite(b), \"all four balances were read\").to.be.true);",
+              "        pm.expect(cents(fromAfter), \"source balance\").to.eql(cents(fromBefore));",
+              "        pm.expect(cents(toAfter), \"destination balance\").to.eql(cents(toBefore));",
+              "    });",
+              "",
+              "    // Clean up: if the API wrongly moved money, send it back so later tests start clean.",
+              "    const moved = cents(fromBefore) - cents(fromAfter);",
+              "    if (moved !== 0 && moved === cents(toAfter) - cents(toBefore)) {",
+              "        const [source, target] = moved > 0 ? [to, from] : [from, to];",
+              "        pm.sendRequest({",
+              "            url: pm.environment.get(\"baseUrl\") + \"/transfer?fromAccountId=\" + source +",
+              "                \"&toAccountId=\" + target + \"&amount=\" + Math.abs(moved) / 100,",
+              "            method: \"POST\",",
+              "            header: { Accept: \"application/json\" }",
+              "        }, (err, res) => console.log(\"Clean-up transfer:\", err || res.text()));",
+              "    }",
+              "}));"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Runs after every request in the collection.",
+          "pm.test(\"Response time is under 3 seconds\", () => {",
+          "    pm.expect(pm.response.responseTime).to.be.below(3000);",
+          "});"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "transferAmount",
+      "value": ""
+    },
+    {
+      "key": "fromBalanceBefore",
+      "value": ""
+    },
+    {
+      "key": "toBalanceBefore",
+      "value": ""
+    },
+    {
+      "key": "overdraftAmount",
+      "value": ""
+    },
+    {
+      "key": "unknownAccountId",
+      "value": ""
+    }
+  ]
+}

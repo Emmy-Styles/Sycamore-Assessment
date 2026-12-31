@@ -1,0 +1,14 @@
+# Dependencies
+node_modules/
+
+# Playwright generated output (the report screenshot is kept in 04-Playwright/docs/)
+playwright-report/
+test-results/
+blob-report/
+.cache/
+
+# OS / editor junk
+.DS_Store
+*.swp
+.idea/
+.vscode/
